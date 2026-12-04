@@ -59,6 +59,7 @@ import { shellApi } from './api/terminal/shell-bridge'
 import { botChangesApi } from './api/bot-changes-bridge'
 import { googleSetupApi } from './api/google-setup-bridge'
 import { slackHandOffApi } from './api/slack-hand-off-bridge'
+import { wecomDraftsApi } from './api/wecom/wecom-drafts-bridge'
 import { avatarGenerationApi } from './api/avatar-generation-bridge'
 import { skillsApi } from './api/skills/skills-bridge'
 import { petApi } from './api/pets/pet-bridge'
@@ -177,6 +178,7 @@ const api = {
   botChanges: botChangesApi,
   googleSetup: googleSetupApi,
   slackHandOff: slackHandOffApi,
+  wecomDrafts: wecomDraftsApi,
   avatarGeneration: avatarGenerationApi,
   skills: skillsApi,
   pet: petApi,
