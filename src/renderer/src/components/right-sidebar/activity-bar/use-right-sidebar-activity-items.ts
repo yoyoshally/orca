@@ -34,7 +34,7 @@ import { useBotNeedsYouCount, useBotNow } from '../../bots/use-bot-now'
 import { usePublishedBotsNeedsYou } from '../../bots/bot-needs-you-published'
 import { useBotGroupMembers } from '../../bots/use-bot-group-members'
 import { getWecomActivityItem } from '../../wecom/wecom-activity-item'
-import { useWecomPendingDraftCount } from '../../wecom/wecom-drafts-store'
+import { useWecomPendingMessageCount } from '../../wecom/wecom-drafts-store'
 
 export type RightSidebarActivityItems = {
   visibleItems: ActivityBarItem[]
@@ -80,7 +80,7 @@ export function useRightSidebarActivityItems({
   const showsHomeTab = isBot || isGroupHome
   // The same read as Activity's count, so connector reads aren't repeated for the tab.
   const connectorsNeedingOwner = needs.filter((need) => need.kind === 'connector').length
-  const wecomPendingDraftCount = useWecomPendingDraftCount(isBot)
+  const wecomPendingMessageCount = useWecomPendingMessageCount(isBot)
   const hasChatWorkers = useFocusedChatWorkers(rightSidebarOpen && !isBot).workers.length > 0
   // Why the owner: a managed server's workspace names its server, not an SSH connection.
   const hasRemoteHost = useAppStore((s) =>
@@ -121,7 +121,7 @@ export function useRightSidebarActivityItems({
         needsYou,
         connectorsNeedingOwner
       }),
-      getWecomActivityItem({ isBot, pendingDraftCount: wecomPendingDraftCount })
+      getWecomActivityItem({ isBot, pendingMessageCount: wecomPendingMessageCount })
     ]
     return [
       ...builtInItems,
@@ -148,7 +148,7 @@ export function useRightSidebarActivityItems({
     showsHomeTab,
     needsYou,
     connectorsNeedingOwner,
-    wecomPendingDraftCount,
+    wecomPendingMessageCount,
     languageRevision,
     t
   ])
