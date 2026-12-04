@@ -45,11 +45,7 @@ import {
 } from './app-provider-relays'
 import { quitKeepsStructuredAgent } from '../native-chat/agent-session-wire/termination/structured-agent-session-quit-keeps-agent'
 import { installHostDaemonProviderRelayRoute } from './host-daemon-provider-relay-route'
-import {
-  providerRelayStartsCovered,
-  tracksProviderRelayOwnership
-} from './provider-relay-ownership'
-import { listProviderRelayInstance } from './provider-relay-launch-inventory'
+import { tracksProviderRelayOwnership } from './provider-relay-ownership'
 import { providerRelayRoute } from './provider-relay-route'
 import type { ProviderRelayWorkMarkers } from './provider-relay-agent-markers'
 
@@ -442,88 +438,5 @@ describeUnix('installHostDaemonProviderRelayRoute', () => {
 
     // Cleanly stop the server so its child agent does not linger.
     await server.shutdown()
-  })
-
-  it('uses targeted relayList for headless liveness, reuses fresh full listings, and settles absent same-start relays', async () => {
-    registerReattachableProviderRelayAgent(TEST_AGENT, { provider: TEST_PROVIDER })
-    const instance = `inst-${randomUUID()}`
-    const calls: unknown[] = []
-    let replyDaemonInstance: string = instance
-    let replyRelays: Record<string, unknown>[] = []
-
-    const fakeClient = {
-      protocolVersion: PROTOCOL_VERSION,
-      isConnected: () => true,
-      ensureConnectedWithin: async () => {},
-      getDaemonIdentity: () => ({
-        providerRelay: true,
-        providerRelayKeep: true,
-        pid: process.pid,
-        startedAtMs: 1_700_000_000_000,
-        launchNonce: instance
-      }),
-      onEvent: () => () => {},
-      onConnectionClosed: () => () => {},
-      request: async (type: string, payload?: unknown) => {
-        if (type === 'relayList') {
-          calls.push(payload)
-          return { daemonInstance: replyDaemonInstance, relays: replyRelays }
-        }
-        return {}
-      },
-      disconnect: () => {}
-    }
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test stub implementing only DaemonClient methods exercised by liveness and listing.
-    const client = fakeClient as unknown as DaemonClient
-    installDaemonProvider(null, makeFakeProvider(client))
-    installHostDaemonProviderRelayRoute({
-      daemonReady: () => Promise.resolve(),
-      appVersion: '1.4.290',
-      settings: () => ({}),
-      bots: () => [],
-      platform: 'linux',
-      isWslHost: () => false
-    })
-
-    const relayId = `relay-${randomUUID()}`
-    const record = {
-      sessionId: `chat-${randomUUID()}`,
-      provider: TEST_PROVIDER,
-      location: { executionHostId: LOCAL_EXECUTION_HOST_ID },
-      lastRunPlacement: {
-        fence: 1,
-        kind: 'relayed' as const,
-        daemon: { instance, pid: process.pid, startedAtMs: 1_700_000_000_000 },
-        relayId,
-        agent: {
-          hostId: LOCAL_EXECUTION_HOST_ID,
-          pid: process.pid,
-          processStartTimeMs: 1_700_000_000_000,
-          spawnToken: 'test-token'
-        }
-      }
-    }
-
-    // 1. Fresh headless liveness sends targeted { relayIds: [relayId] }, never a full listing.
-    replyRelays = []
-    expect(await providerRelayRunLiveness(record, { fresh: true })).toBe('gone')
-    expect(calls).toEqual([{ relayIds: [relayId] }])
-    // Absent from same-start reply settles the ownership observation.
-    expect(providerRelayStartsCovered(new Set())).toBe(true)
-
-    // 2. Mismatched daemonInstance is rejected as unknown and does not settle ownership.
-    calls.length = 0
-    replyDaemonInstance = 'other-start'
-    expect(await providerRelayRunLiveness(record, { fresh: true })).toBe('unknown')
-    expect(calls).toEqual([{ relayIds: [relayId] }])
-    expect(providerRelayStartsCovered(new Set())).toBe(false)
-
-    // 3. Reuses a fresh full listing when one already exists, sending zero extra relayList RPCs.
-    calls.length = 0
-    replyDaemonInstance = instance
-    await listProviderRelayInstance(client, instance, true, true)
-    expect(calls).toEqual([undefined])
-    expect(await providerRelayRunLiveness(record)).toBe('gone')
-    expect(calls).toEqual([undefined])
   })
 })

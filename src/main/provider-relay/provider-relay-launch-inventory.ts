@@ -117,10 +117,7 @@ export function keptProviderRelayAttachable(
  * and never gets a second agent beside the kept one. A newer Orca's own daemon keeps it instead:
  * its chat's run gate finds it kept and refuses with the update message.
  */
-export async function keepListedProviderRelays(
-  channel: ProviderRelayChannel,
-  relays: readonly ProviderRelayInfo[]
-) {
+async function keep(channel: ProviderRelayChannel, relays: readonly ProviderRelayInfo[]) {
   // A newer Orca's daemon keeps its own integrations' agents for that Orca, not for this build to end.
   const newer = isNewerDaemonRelayClient(channel.client)
   for (const info of relays) {
@@ -245,19 +242,15 @@ export async function listProviderRelayInstance(
   return listing
 }
 
-export function hasReusableProviderRelayInstanceListing(instance: string, fresh = false): boolean {
+function instanceListing(client: DaemonClient, instance: string, fresh: boolean): InstanceListing {
   const cached = instanceListings.get(instance)
-  return (
-    cached !== undefined &&
+  if (
+    cached &&
     (cached.settledAt === Number.POSITIVE_INFINITY ||
       cached.cleaning ||
       (!fresh && cached.answered && Date.now() - cached.settledAt < INSTANCE_LISTING_FRESH_MS))
-  )
-}
-
-function instanceListing(client: DaemonClient, instance: string, fresh: boolean): InstanceListing {
-  if (hasReusableProviderRelayInstanceListing(instance, fresh)) {
-    return instanceListings.get(instance)!
+  ) {
+    return cached
   }
   const channel = providerRelayChannel(client)
   const entry: InstanceListing = {
@@ -279,7 +272,7 @@ function instanceListing(client: DaemonClient, instance: string, fresh: boolean)
       if (!result || (result.daemonInstance !== undefined && result.daemonInstance !== instance)) {
         return null
       }
-      entry.keep = () => keepListedProviderRelays(channel, result.relays)
+      entry.keep = () => keep(channel, result.relays)
       entry.answered = true
       entry.answer = new Map(result.relays.map((info) => [info.relayId, info]))
       return entry.answer

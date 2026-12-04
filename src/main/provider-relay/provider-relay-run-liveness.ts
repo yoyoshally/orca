@@ -8,15 +8,9 @@ import {
 } from '../../shared/agent-session/lifecycle/agent-session-run-placement'
 import type { AgentSessionProcessIdentity } from '../../shared/agent-session/lifecycle/agent-session-record'
 import { providerRelayChannel } from './provider-relay-channel'
-import {
-  captureProviderRelayObservation,
-  retainProviderRelay,
-  settleProviderRelay
-} from './provider-relay-ownership'
+import { retainProviderRelay, settleProviderRelay } from './provider-relay-ownership'
 import {
   forgetListedProviderRelayChat,
-  hasReusableProviderRelayInstanceListing,
-  keepListedProviderRelays,
   keptProviderRelayOutstanding,
   listProviderRelayInstance,
   beginProviderRelayRunAsk,
@@ -39,10 +33,7 @@ import {
   isNewerDaemonRelayClient,
   newerDaemonRelayClientInstance
 } from '../daemon/providers/routing/daemon-newer-protocol-relay-clients'
-import {
-  providerRelayRequirementsMet,
-  type ProviderRelayInfo
-} from '../daemon/protocol/daemon-provider-relay-protocol'
+import { providerRelayRequirementsMet } from '../daemon/protocol/daemon-provider-relay-protocol'
 
 /** `kept`: its daemon start holds it. `gone`: proven ended. `unknown`: its daemon can't say yet. */
 export type ProviderRelayRunLiveness = 'kept' | 'gone' | 'unknown'
@@ -86,48 +77,6 @@ export async function providerRelayRunLiveness(
   }
 }
 
-const RELAY_LIST_TIMEOUT_MS = 3_000
-
-/** Reuses an in-flight or fresh full listing when one exists; otherwise asks only for `relayId`. */
-async function lookupRelay(
-  client: DaemonClient,
-  instance: string,
-  relayId: string,
-  fresh: boolean,
-  observe: boolean
-): Promise<{ info: ProviderRelayInfo | null } | null> {
-  if (hasReusableProviderRelayInstanceListing(instance, fresh)) {
-    const listing = await listProviderRelayInstance(client, instance, fresh, observe)
-    return listing ? { info: listing.get(relayId) ?? null } : null
-  }
-  const channel = providerRelayChannel(client)
-  const settleObservation = captureProviderRelayObservation(instance, relayId)
-  const result = await withTimeout(
-    channel.list(RELAY_LIST_TIMEOUT_MS, [relayId]).catch(() => null),
-    RELAY_LIST_TIMEOUT_MS,
-    null
-  )
-  // A reply from another start (the client reconnected) says nothing about this one.
-  if (!result || (result.daemonInstance !== undefined && result.daemonInstance !== instance)) {
-    return null
-  }
-  const info = result.relays.find((relay) => relay.relayId === relayId) ?? null
-  if (!info) {
-    if (
-      settleObservation &&
-      result.daemonInstance === instance &&
-      client.getDaemonIdentity()?.launchNonce === instance
-    ) {
-      settleObservation()
-    }
-    return { info: null }
-  }
-  if (!observe) {
-    await keepListedProviderRelays(channel, [info])
-  }
-  return { info }
-}
-
 async function decide(
   record: ProviderRelayRunRecord,
   waitMs: number,
@@ -150,15 +99,15 @@ async function decide(
   }
   retainProviderRelay(placement.daemon.instance, placement.relayId)
   const client = await instanceClient(route.all, placement.daemon.instance, waitMs)
-  const listed = client
+  const listing = client
     ? await withTimeout(
-        lookupRelay(client, placement.daemon.instance, placement.relayId, fresh, ask === null),
+        listProviderRelayInstance(client, placement.daemon.instance, fresh, ask === null),
         waitMs,
         null
       )
     : null
-  if (client && listed) {
-    const { info } = listed
+  if (client && listing) {
+    const info = listing.get(placement.relayId)
     if (
       info &&
       keptProviderRelayOutstanding(info) &&
