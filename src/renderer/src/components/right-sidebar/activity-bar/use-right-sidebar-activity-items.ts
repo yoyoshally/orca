@@ -33,6 +33,8 @@ import { useFocusedChatWorkers } from '@/lib/focused-chat-workers'
 import { useBotNeedsYouCount, useBotNow } from '../../bots/use-bot-now'
 import { usePublishedBotsNeedsYou } from '../../bots/bot-needs-you-published'
 import { useBotGroupMembers } from '../../bots/use-bot-group-members'
+import { getWecomActivityItem } from '../../wecom/wecom-activity-item'
+import { useWecomPendingDraftCount } from '../../wecom/wecom-drafts-store'
 
 export type RightSidebarActivityItems = {
   visibleItems: ActivityBarItem[]
@@ -78,6 +80,7 @@ export function useRightSidebarActivityItems({
   const showsHomeTab = isBot || isGroupHome
   // The same read as Activity's count, so connector reads aren't repeated for the tab.
   const connectorsNeedingOwner = needs.filter((need) => need.kind === 'connector').length
+  const wecomPendingDraftCount = useWecomPendingDraftCount(isBot)
   const hasChatWorkers = useFocusedChatWorkers(rightSidebarOpen && !isBot).workers.length > 0
   // Why the owner: a managed server's workspace names its server, not an SSH connection.
   const hasRemoteHost = useAppStore((s) =>
@@ -106,17 +109,20 @@ export function useRightSidebarActivityItems({
 
   // A bot's page labels every tab (labeledTab): Home, Connectors, Chats, Files.
   const activityItems = useMemo<ActivityBarItem[]>(() => {
-    const builtInItems = getDefaultRightSidebarActivityItems({
-      t,
-      explorerShortcut,
-      sourceControlShortcut,
-      checksShortcut,
-      portsShortcut,
-      isBot,
-      showsHomeTab,
-      needsYou,
-      connectorsNeedingOwner
-    })
+    const builtInItems = [
+      ...getDefaultRightSidebarActivityItems({
+        t,
+        explorerShortcut,
+        sourceControlShortcut,
+        checksShortcut,
+        portsShortcut,
+        isBot,
+        showsHomeTab,
+        needsYou,
+        connectorsNeedingOwner
+      }),
+      getWecomActivityItem({ isBot, pendingDraftCount: wecomPendingDraftCount })
+    ]
     return [
       ...builtInItems,
       // Append plugin tabs to preserve built-in navigation positions. Checked against every built-in
@@ -142,6 +148,7 @@ export function useRightSidebarActivityItems({
     showsHomeTab,
     needsYou,
     connectorsNeedingOwner,
+    wecomPendingDraftCount,
     languageRevision,
     t
   ])
