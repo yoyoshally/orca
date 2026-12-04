@@ -59,6 +59,7 @@ fs.readFile = async (...args) => {
           '--history-indexer',
           String(process.pid),
           owner.startedAt,
+          'fixture-batch-token',
           'exit 0'
         ],
         env: { ...process.env, HOME: home },
@@ -333,4 +334,86 @@ process.kill = (pid, signal) => {
     }
   },
   15_000
+)
+
+it.skipIf(process.platform !== 'linux')(
+  'retires publication when a portable supervisor dies before reporting its writer group',
+  async () => {
+    const home = await mkdtemp(join(tmpdir(), 'orca-history-supervisor-kill-'))
+    try {
+      const bundled = await bundleGuest(home)
+      const storeHome = join(home, 'store')
+      const storeDb = join(
+        home,
+        '.local',
+        'share',
+        'orca',
+        'codex-account-history',
+        'publication.sqlite'
+      )
+      const preload = join(home, 'kill-supervisor.cjs')
+      const ran = join(home, 'writer-ran')
+      await mkdir(storeHome)
+      await writeFile(
+        join(home, 'codex'),
+        `#!/bin/sh\nprintf ran > ${quotePosixShell(ran)}\nexit 0\n`,
+        { mode: 0o700 }
+      )
+      await writeFile(
+        preload,
+        `const cp = require('node:child_process')
+const spawn = cp.spawn
+let killed = false
+cp.spawn = (...args) => {
+  const child = spawn.apply(cp, args)
+  const options = args[2]
+  if (!killed && options && options.env && options.env.ORCA_PROVIDER_SUPERVISOR_SPEC && child.pid) {
+    killed = true
+    try { process.kill(child.pid, 'SIGKILL') } catch {}
+  }
+  return child
+}
+`
+      )
+      const child = spawnProcess({
+        program: process.execPath,
+        args: ['--require', preload, bundled],
+        env: { ...process.env, HOME: home, PATH: `${home}:${process.env.PATH ?? ''}` }
+      })
+      const closed = once(child, 'close')
+      const lines = createInterface({ input: child.stdout })
+      const entries = lines[Symbol.asyncIterator]()
+      try {
+        expect((await entries.next()).value).toBe('{"id":0,"event":"ready"}')
+        child.stdin.write(
+          `${JSON.stringify({ id: 1, op: 'heal-open', storeHome, timeoutMs: 8000 })}\n`
+        )
+        const reply = await waitForPromiseWithSignal(entries.next(), AbortSignal.timeout(5_000))
+        expect(JSON.parse(reply.value ?? 'null')).toMatchObject({
+          id: 1,
+          error: expect.any(String)
+        })
+        child.stdin.end()
+        expect(await waitForPromiseWithSignal(closed, AbortSignal.timeout(5_000))).toEqual([
+          0,
+          null
+        ])
+        const next = new DatabaseSync(storeDb)
+        try {
+          next.exec('BEGIN IMMEDIATE; ROLLBACK')
+        } finally {
+          next.close()
+        }
+        await expect(readFile(ran, 'utf8')).rejects.toThrow()
+      } finally {
+        child.stdin.end()
+        lines.close()
+        child.kill('SIGKILL')
+        await closed.catch(() => {})
+      }
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  },
+  20_000
 )

@@ -9,6 +9,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { MessageChannel } from 'node:worker_threads'
 import type { ManagedProviderProcess } from '../../provider-process/managed-provider-process'
 import { providerGroupAbsent } from '../../provider-process/provider-group-orphan-guard'
+import { PROVIDER_SIGTERM_GRACE_MS } from '../../provider-process/provider-process-supervisor'
+import { isTransientSqliteContention } from '../../sqlite/sqlite-read-failure'
 
 /** Spawn seam for tests; production always goes through the hardened spawnProcess wrapper. */
 export type CodexAppServerSpawn = (
@@ -21,7 +23,8 @@ export const spawnCodexAppServerProcess: CodexAppServerSpawn = (program, args, o
   spawnProcess({ program, args, ...options } as ProcessSpec)
 
 export async function waitForPortableWriterRetirement(
-  managed: ManagedProviderProcess
+  managed: ManagedProviderProcess,
+  resolveMissingWriterGroup?: () => number | null
 ): Promise<void> {
   const { child } = managed
   if (child.writerPid === undefined) {
@@ -30,14 +33,55 @@ export async function waitForPortableWriterRetirement(
   if (managed.processless || child.groupVerdict === 'exited') {
     return
   }
-  const group = child.writerPid
+  let group = child.writerPid
+  let orphaned = false
   if (group === undefined) {
-    // A supervisor can die before reporting its writer. Keep the guest's lock until it stops.
-    const hold = new MessageChannel()
-    hold.port1.ref()
-    await once(hold.port1, 'close')
-    hold.port2.close()
-    return
+    if (!resolveMissingWriterGroup) {
+      // A supervisor can die before reporting its writer. Keep the guest's lock until it stops.
+      const hold = new MessageChannel()
+      hold.port1.ref()
+      await once(hold.port1, 'close')
+      hold.port2.close()
+      return
+    }
+    let resolved: number | null | undefined
+    for (let waitMs = 50; resolved === undefined; waitMs = Math.min(waitMs * 2, 1_000)) {
+      try {
+        resolved = resolveMissingWriterGroup()
+      } catch (error) {
+        if (!isTransientSqliteContention(error)) {
+          throw error
+        }
+        await delay(waitMs)
+      }
+    }
+    if (resolved === null) {
+      return
+    }
+    group = resolved
+    orphaned = true
+  }
+  if (orphaned && !providerGroupAbsent(group)) {
+    try {
+      process.kill(-group, 'SIGTERM')
+    } catch {
+      // ESRCH means the orphaned writer group already exited.
+    }
+    const deadline = Date.now() + PROVIDER_SIGTERM_GRACE_MS
+    for (
+      let waitMs = 100;
+      !providerGroupAbsent(group) && Date.now() < deadline;
+      waitMs = Math.min(waitMs * 2, 1_000)
+    ) {
+      await delay(waitMs)
+    }
+    if (!providerGroupAbsent(group)) {
+      try {
+        process.kill(-group, 'SIGKILL')
+      } catch {
+        // ESRCH means the orphaned writer group exited right before SIGKILL.
+      }
+    }
   }
   for (let waitMs = 100; !providerGroupAbsent(group); waitMs = Math.min(waitMs * 2, 1_000)) {
     await delay(waitMs)

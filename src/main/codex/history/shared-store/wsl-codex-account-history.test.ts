@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import type * as ProcessHost from '@orca/process-host'
 import type * as UncPathAccess from '../../../wsl/filesystem/unc-path-access'
@@ -11,7 +15,10 @@ import { getWslSelectionKey } from '../../../../shared/agent-accounts/codex/code
 import { makeRuntimePtySpawnTestDeps } from '../../../ipc/pty/runtime/spawn-preflight-test-deps-fixture'
 import { createRuntimePtySpawnState } from '../../../ipc/pty/runtime/spawn-state'
 import { prepareRuntimePtySpawn } from '../../../ipc/pty/runtime/spawn-preflight'
-import { assertPrivateWslCodexHistoryForRestore } from './wsl-private-codex-history'
+import {
+  assertPrivateWslCodexHistoryForRestore,
+  createWslPrivateHistoryEvidence
+} from './wsl-private-codex-history'
 import { WslCodexAccountHistoryLaunches } from './wsl-codex-account-history'
 import type { WslHistoryGuestSession } from './wsl-codex-history-guest'
 import type { WslHistoryRequest, WslHistoryResult } from './wsl-codex-history-protocol'
@@ -488,5 +495,29 @@ it('holds a paired pane without a ready socket and only adopts a live match prov
     Object.defineProperty(process, 'platform', { value: platform })
     closeRemoteRuntimeRequestConnection(environmentId)
     await server.stop()
+  }
+})
+
+it('does not trust stale on-disk private-history markers across restarts or downgrades', async () => {
+  const userData = await mkdtemp(join(tmpdir(), 'orca-wsl-private-downgrade-'))
+  try {
+    const markerDir = join(userData, 'wsl-private-codex-history')
+    const key = createHash('sha256')
+      .update(launch.distro.trim().toLowerCase())
+      .update('\0')
+      .update(launch.launchedHome)
+      .digest('hex')
+    await mkdir(markerDir, { recursive: true })
+    await writeFile(join(markerDir, key), '')
+    const evidence = createWslPrivateHistoryEvidence(() => userData)
+    await expect(
+      assertPrivateWslCodexHistoryForRestore(
+        privateWslSettings(),
+        { runtime: 'wsl', wslDistro: launch.distro },
+        evidence
+      )
+    ).rejects.toThrow('terminal_spawn_deferred:user_resume_required')
+  } finally {
+    await rm(userData, { recursive: true, force: true })
   }
 })
